@@ -140,6 +140,51 @@ BOLD='\033[1m'
 DIM='\033[2m'
 NC='\033[0m'
 
+# ── Box drawing ────────────────────────────────────────────
+# The banner/info/summary boxes are fixed-width. Their content carries colour
+# codes AND variable-length values (version, hostname, IP, email), so padding by
+# raw string length lands the right border in a different column on every box —
+# that is the ragged/"incomplete" right edge. These helpers pad by VISIBLE width
+# (ANSI stripped) and ALWAYS draw the right border, so the edge stays flush.
+NOVA_BOX_W=52   # inner width of the single-line info/summary boxes
+NOVA_BAN_W=57   # inner width of the double-line banner
+
+# Visible column width of an `echo -e` string: expand escapes, strip ANSI SGR,
+# count characters. ⚡ is one rune but two columns, so bump for it. (Assumes a
+# UTF-8 locale, which every supported Ubuntu/Debian install has.)
+_vislen() {
+    # Force a UTF-8 ctype so ${#s} counts runes, not bytes, even if the installer
+    # was invoked under a C locale (C.UTF-8 is built into glibc on 26.04+).
+    local LC_ALL=C.UTF-8 LC_CTYPE=C.UTF-8
+    local s n
+    s=$(printf '%b' "$1" | sed $'s/\x1b\\[[0-9;]*m//g')
+    n=${#s}
+    case "$s" in *⚡*) n=$((n + 1)) ;; esac
+    printf '%s' "$n"
+}
+# Repeat a (possibly multibyte) box char N times — tr is byte-oriented and would
+# mangle ─/═, so build the run by concatenation.
+_rule() { local n="$1" ch="$2" i=0 out=''; while [ "$i" -lt "$n" ]; do out="$out$ch"; i=$((i + 1)); done; printf '%s' "$out"; }
+
+boxtop() { echo -e "  ${1:-$CYAN}┌$(_rule "$NOVA_BOX_W" '─')┐${NC}"; }
+boxmid() { echo -e "  ${1:-$CYAN}├$(_rule "$NOVA_BOX_W" '─')┤${NC}"; }
+boxbot() { echo -e "  ${1:-$CYAN}└$(_rule "$NOVA_BOX_W" '─')┘${NC}"; }
+boxline() {
+    local content="$1" color="${2:-$CYAN}" vis pad
+    vis=$(_vislen "$content")
+    pad=$(( NOVA_BOX_W - 1 - vis )); [ "$pad" -lt 0 ] && pad=0
+    echo -e "  ${color}│${NC} ${content}$(printf '%*s' "$pad" '')${color}│${NC}"
+}
+
+banner_top() { echo -e "    ${1:-$CYAN}╔$(_rule "$NOVA_BAN_W" '═')╗${NC}"; }
+banner_bot() { echo -e "    ${1:-$CYAN}╚$(_rule "$NOVA_BAN_W" '═')╝${NC}"; }
+banner_line() {
+    local content="$1" color="${2:-$CYAN}" vis pad
+    vis=$(_vislen "$content")
+    pad=$(( NOVA_BAN_W - 1 - vis )); [ "$pad" -lt 0 ] && pad=0
+    echo -e "    ${color}║${NC} ${content}$(printf '%*s' "$pad" '')${color}║${NC}"
+}
+
 INSTALL_LOG="/tmp/novapanel-install.log"
 # Created 600, in a subshell so the umask does not leak into the rest of the
 # script. This log lives in /tmp and records every command the installer runs,
@@ -391,23 +436,31 @@ fi
 # Detect IP
 SERVER_IP=$(hostname -I | awk '{print $1}')
 
+# Best-effort early version fetch so the banner shows the real release instead of
+# "dev". jq isn't installed yet, so parse the JSON with sed; the authoritative
+# manifest fetch later (jq + SHA verification) is what the install actually uses.
+# Kept in its own var so NOVA_VERSION stays "dev" until that authoritative fetch.
+BANNER_VER=$(curl -fsSL --max-time 5 "$LICENSE_SERVER/api/v1/version/latest" 2>/dev/null \
+    | grep -o '"version"[[:space:]]*:[[:space:]]*"[^"]*"' | head -1 \
+    | sed 's/.*"\([^"]*\)"[[:space:]]*$/\1/')
+
 clear
 echo ""
-echo -e "${CYAN}    ╔═══════════════════════════════════════════════════════╗${NC}"
-echo -e "${CYAN}    ║${NC}                                                       ${CYAN}║${NC}"
-echo -e "${CYAN}    ║${NC}   ${BOLD}⚡ NovaPanel${NC} v${NOVA_VERSION}                                  ${CYAN}║${NC}"
-echo -e "${CYAN}    ║${NC}   ${DIM}The Modern Hosting Control Panel${NC}                    ${CYAN}║${NC}"
-echo -e "${CYAN}    ║${NC}                                                       ${CYAN}║${NC}"
-echo -e "${CYAN}    ╚═══════════════════════════════════════════════════════╝${NC}"
+banner_top
+banner_line ""
+banner_line "  ${BOLD}⚡ NovaPanel${NC}${BANNER_VER:+ v${BANNER_VER}}"
+banner_line "  ${DIM}The Modern Hosting Control Panel${NC}"
+banner_line ""
+banner_bot
 echo ""
-echo -e "  ${DIM}┌─────────────────────────────────────────────────┐${NC}"
-echo -e "  ${DIM}│${NC}  OS:       ${OS_PRETTY}"
-echo -e "  ${DIM}│${NC}  Arch:     $(uname -m) (${ARCH})"
-echo -e "  ${DIM}│${NC}  Pkg:      ${PKG}"
-echo -e "  ${DIM}│${NC}  Server:   ${BOLD}${SERVER_IP}${NC}"
-echo -e "  ${DIM}│${NC}  Memory:   $(free -h | awk '/^Mem:/{print $2}')  •  Disk: $(df -h / | awk 'NR==2{print $4}') free"
-echo -e "  ${DIM}│${NC}  Kernel:   $(uname -r)"
-echo -e "  ${DIM}└─────────────────────────────────────────────────┘${NC}"
+boxtop "$DIM"
+boxline "  OS:       ${OS_PRETTY}" "$DIM"
+boxline "  Arch:     $(uname -m) (${ARCH})" "$DIM"
+boxline "  Pkg:      ${PKG}" "$DIM"
+boxline "  Server:   ${BOLD}${SERVER_IP}${NC}" "$DIM"
+boxline "  Memory:   $(free -h | awk '/^Mem:/{print $2}')  •  Disk: $(df -h / | awk 'NR==2{print $4}') free" "$DIM"
+boxline "  Kernel:   $(uname -r)" "$DIM"
+boxbot "$DIM"
 echo ""
 
 # Refuse to fight another panel; warn about a web server on 80/443.
@@ -535,23 +588,24 @@ if [[ "$QUICK_MODE" != "yes" ]]; then
     echo ""
     echo -e "  ${BOLD}${BLUE}STEP 4 of 4${NC} ${BOLD}— Review & Install${NC}"
     echo ""
-    echo -e "  ${CYAN}╭─────────────────────────────────────────────────╮${NC}"
-    echo -e "  ${CYAN}│${NC}  ${BOLD}Installation Summary${NC}                             ${CYAN}│${NC}"
-    echo -e "  ${CYAN}├─────────────────────────────────────────────────┤${NC}"
-    echo -e "  ${CYAN}│${NC}                                                 ${CYAN}│${NC}"
-    echo -e "  ${CYAN}│${NC}  Admin:       ${GREEN}$ADMIN_EMAIL${NC}"
-    echo -e "  ${CYAN}│${NC}  Username:    ${GREEN}$ADMIN_USER${NC}"
-    echo -e "  ${CYAN}│${NC}  Hostname:    ${GREEN}${HOSTNAME_SET}${NC}"
-    echo -e "  ${CYAN}│${NC}  SSL:         $([ "$SETUP_SSL" == "yes" ] && echo "${GREEN}${SSL_DOMAIN}${NC}" || echo "${DIM}No${NC}")"
-    echo -e "  ${CYAN}│${NC}                                                 ${CYAN}│${NC}"
-    echo -e "  ${CYAN}│${NC}  ${BOLD}Core:${NC}  PostgreSQL 17 • Redis • Caddy • Fail2Ban  ${CYAN}│${NC}"
-    echo -e "  ${CYAN}│${NC}  ${BOLD}Build:${NC} Go 1.23 • Node.js (build tools)           ${CYAN}│${NC}"
-    echo -e "  ${CYAN}│${NC}                                                 ${CYAN}│${NC}"
+    NOVA_BOX_W=60
     svc_icon() { [ "$1" == "yes" ] && echo -e "${GREEN}✓${NC}" || echo -e "${DIM}✗${NC}"; }
-    echo -e "  ${CYAN}│${NC}  $(svc_icon $INSTALL_PHP) PHP    $(svc_icon $INSTALL_NODEJS) Node    $(svc_icon $INSTALL_PYTHON) Python   $(svc_icon $INSTALL_MAIL) Mail     ${CYAN}│${NC}"
-    echo -e "  ${CYAN}│${NC}  $(svc_icon $INSTALL_FTP) FTP    $(svc_icon $INSTALL_DNS) DNS     $(svc_icon $INSTALL_CLAMAV) ClamAV                ${CYAN}│${NC}"
-    echo -e "  ${CYAN}│${NC}                                                 ${CYAN}│${NC}"
-    echo -e "  ${CYAN}╰─────────────────────────────────────────────────╯${NC}"
+    boxtop
+    boxline "  ${BOLD}Installation Summary${NC}"
+    boxmid
+    boxline ""
+    boxline "  Admin:       ${GREEN}${ADMIN_EMAIL}${NC}"
+    boxline "  Username:    ${GREEN}${ADMIN_USER}${NC}"
+    boxline "  Hostname:    ${GREEN}${HOSTNAME_SET}${NC}"
+    boxline "  SSL:         $([ "$SETUP_SSL" == "yes" ] && echo "${GREEN}${SSL_DOMAIN}${NC}" || echo "${DIM}No${NC}")"
+    boxline ""
+    boxline "  ${BOLD}Core:${NC}  PostgreSQL 17 • Redis • Caddy • Fail2Ban"
+    boxline "  ${BOLD}Build:${NC} Go 1.23 • Node.js (build tools)"
+    boxline ""
+    boxline "  $(svc_icon $INSTALL_PHP) PHP    $(svc_icon $INSTALL_NODEJS) Node    $(svc_icon $INSTALL_PYTHON) Python   $(svc_icon $INSTALL_MAIL) Mail"
+    boxline "  $(svc_icon $INSTALL_FTP) FTP    $(svc_icon $INSTALL_DNS) DNS     $(svc_icon $INSTALL_CLAMAV) ClamAV"
+    boxline ""
+    boxbot
     echo ""
     read -p "  Proceed with installation? (Y/n): " input
     [[ "${input,,}" == "n" ]] && echo "  Cancelled." && exit 0
@@ -954,7 +1008,8 @@ fi
 if [[ "$INSTALL_DNS" == "yes" ]]; then
     step "PowerDNS"
     start_spinner "Installing PowerDNS..."
-    if ! command -v pdns_server &>/dev/null; then
+    # No `command -v pdns_server` guard: install idempotently, configure always, so
+    # a pre-installed PowerDNS still gets the gpgsql backend, schema and API config.
         # PowerDNS binds 0.0.0.0:53, which collides with systemd-resolved's stub
         # listener on 127.0.0.53:53. `disable` alone is NOT enough — a reboot or
         # unattended-upgrades can re-enable/re-pull it, and then it grabs :53
@@ -1007,7 +1062,6 @@ webserver-allow-from=127.0.0.1
 APIEOF
         run systemctl enable pdns || true
         run systemctl restart pdns || true
-    fi
     if systemctl is-active --quiet pdns 2>/dev/null; then
         stop_spinner "PowerDNS installed"
     else
@@ -1020,13 +1074,12 @@ fi
 if [[ "$INSTALL_CLAMAV" == "yes" ]]; then
     step "ClamAV"
     start_spinner "Installing ClamAV virus scanner..."
-    if ! command -v clamscan &>/dev/null; then
-        run apt-get install -y -qq clamav clamav-daemon || true
-        run systemctl stop clamav-freshclam || true
-        run freshclam || true
-        run systemctl enable clamav-freshclam || true
-        run systemctl start clamav-freshclam || true
-    fi
+    # No `command -v clamscan` guard: install idempotently, configure always.
+    run apt-get install -y -qq clamav clamav-daemon || true
+    run systemctl stop clamav-freshclam || true
+    run freshclam || true
+    run systemctl enable clamav-freshclam || true
+    run systemctl start clamav-freshclam || true
     # clamav-daemon (the scanner that NovaPanel's virus-scan feature
     # calls) is a separate unit from freshclam. It refuses to start
     # until freshclam has at least one signature DB on disk, so enable
@@ -1041,7 +1094,13 @@ fi
 if [[ "$INSTALL_MAIL" == "yes" ]]; then
     step "Email (Postfix + Dovecot)"
     start_spinner "Installing email services..."
-    if ! command -v postfix &>/dev/null; then
+    # No `command -v postfix` guard here on purpose: the packages are ensured
+    # idempotently (apt-get install is a no-op when present) and EVERY line below
+    # runs unconditionally. A box that pre-ships postfix (many Proxmox/LXC
+    # templates do) must still be configured for NovaPanel — the old guard also
+    # skipped the dovecot-imapd/pop3d/lmtpd packages and all the vmail / virtual_*
+    # / Dovecot config, so mailbox creation failed (chown vmail:vmail) and IMAP
+    # had no listener.
         debconf-set-selections <<< "postfix postfix/mailname string ${HOSTNAME_SET}"
         debconf-set-selections <<< "postfix postfix/main_mailer_type string 'Internet Site'"
         run apt-get install -y -qq postfix dovecot-core dovecot-imapd dovecot-pop3d dovecot-lmtpd dovecot-sieve || true
@@ -1239,7 +1298,6 @@ DOVSIEVEEOF
         chmod 640 /etc/dovecot/users 2>/dev/null || true
         run systemctl enable postfix dovecot || true
         run systemctl restart postfix dovecot || true
-    fi
     stop_spinner "Postfix + Dovecot installed"
 
     # ── OpenDKIM + OpenDMARC (email auth) ──────────────
@@ -1249,7 +1307,9 @@ DOVSIEVEEOF
     # packages + base config so the daemons exist and listen on a milter
     # socket Postfix can use.
     start_spinner "Installing OpenDKIM + OpenDMARC..."
-    if ! command -v opendkim >/dev/null 2>&1; then
+    # No `command -v opendkim` guard: install idempotently, configure always, so a
+    # pre-installed opendkim/opendmarc still gets NovaPanel's milter wiring (else
+    # outbound mail goes unsigned straight to spam).
         run apt-get install -y -qq opendkim opendkim-tools opendmarc || true
         mkdir -p /etc/opendkim/keys /etc/opendmarc
         chown -R opendkim:opendkim /etc/opendkim 2>/dev/null || true
@@ -1326,17 +1386,15 @@ DMARCEOF
         # TEMPFAILS mail in both directions the moment the milter is registered.
         gpasswd -a postfix opendmarc >/dev/null 2>&1 || usermod -aG opendmarc postfix 2>/dev/null || true
         run systemctl restart postfix 2>/dev/null || true
-    fi
     stop_spinner "OpenDKIM + OpenDMARC installed"
 
     # ── SpamAssassin (inbound spam filtering) ──────────
     start_spinner "Installing SpamAssassin..."
-    if ! command -v spamassassin >/dev/null 2>&1; then
-        run apt-get install -y -qq spamassassin spamc || true
-        sed -i 's/^ENABLED=.*/ENABLED=1/' /etc/default/spamassassin 2>/dev/null || true
-        run systemctl enable spamassassin 2>/dev/null || true
-        run systemctl restart spamassassin 2>/dev/null || true
-    fi
+    # No `command -v spamassassin` guard: install idempotently, configure always.
+    run apt-get install -y -qq spamassassin spamc || true
+    sed -i 's/^ENABLED=.*/ENABLED=1/' /etc/default/spamassassin 2>/dev/null || true
+    run systemctl enable spamassassin 2>/dev/null || true
+    run systemctl restart spamassassin 2>/dev/null || true
 
     # spamd is NOT a milter -- Postfix cannot hand it a message -- so scoring
     # needs the spamass-milter bridge. Installed here (not wired) so enabling
@@ -1362,7 +1420,8 @@ fi
 if [[ "$INSTALL_FTP" == "yes" ]]; then
     step "FTP (vsftpd)"
     start_spinner "Installing FTP server..."
-    if ! command -v vsftpd &>/dev/null; then
+    # No `command -v vsftpd` guard: install idempotently, write config always, so
+    # a template that pre-ships vsftpd still gets NovaPanel's virtual-user setup.
         run apt-get install -y -qq vsftpd db-util || true
         cat > /etc/vsftpd.conf << 'FTPEOF'
 listen=YES
@@ -1398,7 +1457,6 @@ account required pam_userdb.so db=/etc/vsftpd/virtual_users
 PAMEOF
         run systemctl enable vsftpd || true
         run systemctl restart vsftpd || true
-    fi
     stop_spinner "vsftpd installed"
 fi
 
@@ -2245,40 +2303,44 @@ PANEL_URL="http://${SERVER_IP}"
 
 echo ""
 echo ""
-echo -e "${GREEN}    ╔═══════════════════════════════════════════════════════╗${NC}"
-echo -e "${GREEN}    ║${NC}                                                       ${GREEN}║${NC}"
-echo -e "${GREEN}    ║${NC}   ${GREEN}${BOLD}✓ NovaPanel installed successfully!${NC}                  ${GREEN}║${NC}"
-echo -e "${GREEN}    ║${NC}                                                       ${GREEN}║${NC}"
-echo -e "${GREEN}    ╚═══════════════════════════════════════════════════════╝${NC}"
+banner_top "$GREEN"
+banner_line "" "$GREEN"
+banner_line "  ${GREEN}${BOLD}✓ NovaPanel installed successfully!${NC}" "$GREEN"
+banner_line "" "$GREEN"
+banner_bot "$GREEN"
 echo ""
 echo -e "  ${BOLD}Status:${NC}        ${STATUS}"
 echo -e "  ${BOLD}Installed in:${NC}  ${GREEN}$((DURATION / 60))m $((DURATION % 60))s${NC}"
 echo ""
-echo -e "  ${CYAN}╭─────────────────────────────────────────────────────╮${NC}"
-echo -e "  ${CYAN}│${NC}  ${BOLD}Panel Access${NC}                                        ${CYAN}│${NC}"
-echo -e "  ${CYAN}│${NC}                                                     ${CYAN}│${NC}"
+NOVA_BOX_W=64
+boxtop
+boxline "  ${BOLD}Panel Access${NC}"
+boxline ""
 if [[ "$SETUP_SSL" == "yes" && -n "$SSL_DOMAIN" ]]; then
-echo -e "  ${CYAN}│${NC}  Customer Panel   ${BOLD}https://${SSL_DOMAIN}:2083${NC}"
-echo -e "  ${CYAN}│${NC}  Admin Panel      ${BOLD}https://${SSL_DOMAIN}:2087${NC}"
-echo -e "  ${CYAN}│${NC}  phpMyAdmin       ${BOLD}https://${SSL_DOMAIN}:8443${NC}"
-echo -e "  ${CYAN}│${NC}  Roundcube Mail   ${BOLD}https://${SSL_DOMAIN}:2096${NC}"
-echo -e "  ${CYAN}│${NC}  ${DIM}Cert issues once DNS points here. By IP: http://${SERVER_IP}:2086${NC}"
+boxline "  Customer Panel   ${BOLD}https://${SSL_DOMAIN}:2083${NC}"
+boxline "  Admin Panel      ${BOLD}https://${SSL_DOMAIN}:2087${NC}"
+boxline "  phpMyAdmin       ${BOLD}https://${SSL_DOMAIN}:8443${NC}"
+boxline "  Roundcube Mail   ${BOLD}https://${SSL_DOMAIN}:2096${NC}"
+CERT_NOTE="  ${DIM}Cert issues once DNS points here. By IP: http://${SERVER_IP}:2086${NC}"
 else
-echo -e "  ${CYAN}│${NC}  Customer Panel   ${BOLD}http://${SERVER_IP}:2082${NC}"
-echo -e "  ${CYAN}│${NC}  Admin Panel      ${BOLD}http://${SERVER_IP}:2086${NC}"
-echo -e "  ${CYAN}│${NC}  phpMyAdmin       ${BOLD}http://${SERVER_IP}:8080${NC}"
-echo -e "  ${CYAN}│${NC}  Roundcube Mail   ${BOLD}http://${SERVER_IP}:2095${NC}"
-echo -e "  ${CYAN}│${NC}  ${DIM}Add a domain in Settings > General to enable HTTPS${NC}"
+boxline "  Customer Panel   ${BOLD}http://${SERVER_IP}:2082${NC}"
+boxline "  Admin Panel      ${BOLD}http://${SERVER_IP}:2086${NC}"
+boxline "  phpMyAdmin       ${BOLD}http://${SERVER_IP}:8080${NC}"
+boxline "  Roundcube Mail   ${BOLD}http://${SERVER_IP}:2095${NC}"
+CERT_NOTE="  ${DIM}Add a domain in Settings > General to enable HTTPS${NC}"
 fi
-echo -e "  ${CYAN}│${NC}                                                     ${CYAN}│${NC}"
-echo -e "  ${CYAN}│${NC}  ${BOLD}Login Credentials${NC}                                   ${CYAN}│${NC}"
-echo -e "  ${CYAN}│${NC}  Email:     ${GREEN}${ADMIN_EMAIL}${NC}"
-echo -e "  ${CYAN}│${NC}  Password:  ${GREEN}${ADMIN_PASS}${NC}"
-echo -e "  ${CYAN}│${NC}                                                     ${CYAN}│${NC}"
-echo -e "  ${CYAN}│${NC}  ${BOLD}Database${NC}                                             ${CYAN}│${NC}"
-echo -e "  ${CYAN}│${NC}  Host: localhost  DB: ${DB_NAME}  User: ${DB_USER}"
-echo -e "  ${CYAN}│${NC}  Password:  ${YELLOW}${DB_PASS}${NC}"
-echo -e "  ${CYAN}╰─────────────────────────────────────────────────────╯${NC}"
+boxline ""
+boxline "  ${BOLD}Login Credentials${NC}"
+boxline "  Email:     ${GREEN}${ADMIN_EMAIL}${NC}"
+boxline "  Password:  ${GREEN}${ADMIN_PASS}${NC}"
+boxline ""
+boxline "  ${BOLD}Database${NC}"
+boxline "  Host: localhost  DB: ${DB_NAME}  User: ${DB_USER}"
+boxline "  Password:  ${YELLOW}${DB_PASS}${NC}"
+boxbot
+# The cert/domain hint is a note, not a field — print it under the box so a long
+# "http://<ip>:2086" line can't blow out the right border (it did before).
+echo -e "$CERT_NOTE"
 echo ""
 echo -e "  ${BOLD}Useful Commands:${NC}"
 echo -e "    ${DIM}systemctl status novapanel${NC}        Service status"
