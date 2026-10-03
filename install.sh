@@ -325,9 +325,16 @@ setup_php_repo() {
     rm -f /etc/apt/sources.list.d/sury-php.list
     if [[ "$OS_ID" != "debian" ]]; then
         command -v add-apt-repository >/dev/null 2>&1 || apt-get install -y -qq software-properties-common >>"$INSTALL_LOG" 2>&1
-        add-apt-repository -y ppa:ondrej/php >>"$INSTALL_LOG" 2>&1 || return 1
-        apt-get update -qq >>"$INSTALL_LOG" 2>&1
-        apt-cache show php8.3-fpm >/dev/null 2>&1 && return 0
+        if add-apt-repository -y ppa:ondrej/php >>"$INSTALL_LOG" 2>&1; then
+            apt-get update -qq >>"$INSTALL_LOG" 2>&1
+            apt-cache show php8.3-fpm >/dev/null 2>&1 && return 0
+        fi
+        # The PPA does not serve this release either (add-apt-repository can
+        # succeed for a codename with no Release file). Remove it, or it breaks
+        # every later `apt-get update` on this server, including the panel's.
+        echo "setup_php_repo: ondrej PPA has no php8.3 for ${CODENAME}; removing it" >> "$INSTALL_LOG"
+        rm -f /etc/apt/sources.list.d/*ondrej* 2>/dev/null || true
+        apt-get update -qq >>"$INSTALL_LOG" 2>&1 || true
     fi
     return 1
 }
