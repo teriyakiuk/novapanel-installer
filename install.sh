@@ -2158,19 +2158,25 @@ sed -i 's/^#\?PrintMotd.*/PrintMotd no/' /etc/ssh/sshd_config 2>/dev/null || tru
 # login; Debian's does NOT (it only reads /run/motd.dynamic if present). A tiny
 # systemd timer keeps the file fresh on both — safe (no PAM edits, no SSH
 # lockout risk) and harmless on Ubuntu where pam refreshes it live anyway.
+# Every 15 min at idle priority, skipping landscape-sysinfo + motd-news: the
+# old 2-min run-parts of everything was a CPU spike every 2 minutes, forever.
+# ("$$" is a literal "$" in a unit file.) Keep in step with the panel's
+# internal/services/system/motd.go, which repairs older installs.
 cat > /etc/systemd/system/novapanel-motd.service <<'MOTDSVC_EOF'
 [Unit]
 Description=Regenerate NovaPanel dynamic MOTD
 [Service]
 Type=oneshot
-ExecStart=/bin/sh -c 'run-parts /etc/update-motd.d > /run/motd.dynamic 2>/dev/null'
+Nice=19
+IOSchedulingClass=idle
+ExecStart=/bin/sh -c 'for f in /etc/update-motd.d/*; do case "$${f##*/}" in *landscape*|*motd-news*|*.*) continue;; esac; [ -x "$$f" ] && "$$f"; done > /run/motd.dynamic 2>/dev/null; exit 0'
 MOTDSVC_EOF
 cat > /etc/systemd/system/novapanel-motd.timer <<'MOTDTIMER_EOF'
 [Unit]
 Description=Refresh NovaPanel dynamic MOTD periodically
 [Timer]
 OnBootSec=20s
-OnUnitActiveSec=2min
+OnUnitActiveSec=15min
 [Install]
 WantedBy=timers.target
 MOTDTIMER_EOF
