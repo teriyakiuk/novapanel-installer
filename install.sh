@@ -1478,6 +1478,9 @@ if [[ ! -d /opt/novapanel/web/phpmyadmin ]]; then
         mkdir -p /opt/novapanel/web/phpmyadmin
         tar -xzf /tmp/phpmyadmin.tar.gz -C /opt/novapanel/web/phpmyadmin --strip-components=1 >> "$INSTALL_LOG" 2>&1
         rm -f /tmp/phpmyadmin.tar.gz
+        # The web setup wizard is never used (the config is written below) and
+        # its validate.php is an SSRF in <= 5.2.3 (CVE-2026-119428).
+        rm -rf /opt/novapanel/web/phpmyadmin/setup
         PMA_SECRET=$(openssl rand -hex 16)
         cat > /opt/novapanel/web/phpmyadmin/config.inc.php << PMAEOF
 <?php
@@ -1489,6 +1492,7 @@ if [[ ! -d /opt/novapanel/web/phpmyadmin ]]; then
 \$cfg['UploadDir'] = '';
 \$cfg['SaveDir'] = '';
 \$cfg['TempDir'] = '/tmp';
+\$cfg['CookieSameSite'] = 'Strict';
 PMAEOF
     fi
 fi
@@ -1499,12 +1503,21 @@ stop_spinner "phpMyAdmin installed"
 step "Roundcube Webmail"
 start_spinner "Installing Roundcube..."
 if [[ ! -d /opt/novapanel/web/roundcube ]]; then
-    RC_VERSION="1.6.17"
+    # Keep in step with RoundcubeVersion in the panel (webengine/roundcube.go),
+    # which upgrades existing servers in place.
+    RC_VERSION="1.6.21"
+    RC_SHA256="31b42871e7237c2aa30e4bfaab5e943401cc42e8a4948653abe801504855d5e2"
     run wget -q "https://github.com/roundcube/roundcubemail/releases/download/${RC_VERSION}/roundcubemail-${RC_VERSION}-complete.tar.gz" -O /tmp/roundcube.tar.gz || true
+    if [[ -f /tmp/roundcube.tar.gz ]] && ! echo "${RC_SHA256}  /tmp/roundcube.tar.gz" | sha256sum -c --status -; then
+        echo "WARN: Roundcube download did not match its checksum; webmail not installed" >> "$INSTALL_LOG"
+        rm -f /tmp/roundcube.tar.gz
+    fi
     if [[ -f /tmp/roundcube.tar.gz ]]; then
         mkdir -p /opt/novapanel/web/roundcube
-        tar -xzf /tmp/roundcube.tar.gz -C /opt/novapanel/web/roundcube --strip-components=1 >> "$INSTALL_LOG" 2>&1
+        tar --no-same-owner -xzf /tmp/roundcube.tar.gz -C /opt/novapanel/web/roundcube --strip-components=1 >> "$INSTALL_LOG" 2>&1
         rm -f /tmp/roundcube.tar.gz
+        # The web installer is only for manual setup and should not be reachable.
+        rm -rf /opt/novapanel/web/roundcube/installer
 
         # Create Roundcube database
         run sudo -u postgres psql -tAc "SELECT 1 FROM pg_roles WHERE rolname='roundcube'" | grep -q 1 || \
@@ -2193,6 +2206,16 @@ start_spinner "Starting services..."
 # Restore the apt-daily timers we masked at the start of the install
 # so security updates resume in the background.
 run systemctl unmask apt-daily.timer apt-daily-upgrade.timer 2>/dev/null || true
+# Distribution security updates (MariaDB, Postfix, OpenSSL, the kernel) only
+# install themselves through unattended-upgrades. Minimal Debian images and some
+# trimmed Ubuntu templates do not ship it, and enabling a service that is not
+# installed did nothing. The panel re-checks this at every boot.
+if ! dpkg-query -W -f='${Status}' unattended-upgrades 2>/dev/null | grep -q "install ok installed"; then
+    DEBIAN_FRONTEND=noninteractive apt-get install -y -o DPkg::Lock::Timeout=600 unattended-upgrades >> "$INSTALL_LOG" 2>&1 || true
+fi
+if ! grep -rqsE 'APT::Periodic::Unattended-Upgrade[[:space:]]+"[01]"' /etc/apt/apt.conf.d/; then
+    printf 'APT::Periodic::Update-Package-Lists "1";\nAPT::Periodic::Unattended-Upgrade "1";\n' > /etc/apt/apt.conf.d/20auto-upgrades
+fi
 run systemctl enable --now apt-daily.timer apt-daily-upgrade.timer unattended-upgrades.service 2>/dev/null || true
 
 run systemctl daemon-reload
