@@ -90,16 +90,17 @@ Flags to skip optional pieces if you don't need them:
 2. **Installs the database stack** — PostgreSQL 17 (panel's own DB), MariaDB (for customer MySQL databases), and Redis (sessions + cache).
 3. **Installs the reverse proxy** — Caddy 2 with auto-TLS, optionally compiled with the Coraza WAF module via `xcaddy`.
 4. **Installs PHP 8.3 + Composer** — for hosted customer sites.
-5. **(Optional) installs the mail stack** — Postfix, Dovecot, OpenDKIM, OpenDMARC, Roundcube webmail.
+5. **(Optional) installs the mail stack** — Postfix, Dovecot, OpenDKIM, OpenDMARC, and Roundcube 1.6.21 webmail (download checked against its SHA-256; the web installer is removed). phpMyAdmin is installed alongside for customer databases, with its setup wizard removed and strict cookies. The panel keeps Roundcube updated after that.
 6. **(Optional) installs DNS** — PowerDNS authoritative with optional DNSSEC keys generated on demand.
 7. **(Optional) installs FTP and ClamAV.**
 8. **Fetches your license** — auto-issues a free Community license bound to the server's fingerprint, or activates a Pro/Developer key if you provided one.
-9. **Downloads the panel binary** — pulled from the license-gated R2 CDN, SHA-256 verified against the signed release manifest, installed to `/usr/local/bin/novapanel`.
+9. **Downloads the panel binary** — pulled from the license-gated R2 CDN, SHA-256 verified against the signed release manifest, installed to `/opt/novapanel/bin/novapanel` (with a `novapanel` command in `/usr/local/bin`).
 10. **Configures systemd** — `novapanel.service` set up to start on boot.
 11. **Applies database migrations** — embedded in the binary, run on first start.
 12. **Provisions Let's Encrypt** — Caddy obtains certs for the panel hostname automatically.
 13. **Sets up the firewall** — UFW rules for `22, 80, 443, 21, 25, 53, 110, 143, 465, 587, 993, 995` plus the panel/tools ports `2082, 2083, 2086, 2087, 8080, 8443, 2095, 2096` (each service has a paired HTTP + HTTPS port, all Cloudflare-proxyable per the cPanel convention).
 14. **Drops a MOTD** — friendly login banner showing the panel URL, version, license tier.
+15. **Turns on automatic security updates** — installs and enables `unattended-upgrades` (minimal Debian images do not ship it), so operating-system security fixes install daily. From then on the panel itself also patches what that does not cover — PHP, PostgreSQL, Node.js, OpenLiteSpeed, OpenResty and Roundcube — and tells you when the server needs a restart.
 
 The whole run is **idempotent** — re-running on a server that already has NovaPanel is safe; it just upgrades the binary and re-applies any missing service config.
 
