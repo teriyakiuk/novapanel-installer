@@ -32,7 +32,13 @@ set -uo pipefail
 # AND we have curl", re-download the script to disk, then re-exec from
 # the disk copy with /dev/tty wired up as stdin. After re-exec, bash
 # reads the script from a regular file and `read` prompts work normally.
-if [[ ! -t 0 ]] && [[ -r /dev/tty ]] && command -v curl >/dev/null; then
+#
+# "A real tty is reachable" means /dev/tty can actually be OPENED. Testing
+# with -r only checks the device node's permissions, which pass even when
+# the process has no controlling terminal (cloud-init, CI jobs, `lxc exec`,
+# `ssh host 'curl ... | bash'`); the exec below then failed and the install
+# died on its first line.
+if [[ ! -t 0 ]] && { : </dev/tty; } 2>/dev/null && command -v curl >/dev/null; then
     TMPSELF=$(mktemp /tmp/novapanel-install-XXXXXX.sh)
     if curl -fsSL "${LICENSE_SERVER_BOOTSTRAP:-https://license.novapanel.dev}/install.sh" -o "$TMPSELF" 2>/dev/null \
         && [[ -s "$TMPSELF" ]]; then
@@ -418,6 +424,15 @@ while [[ $# -gt 0 ]]; do
         *) shift ;;
     esac
 done
+
+# No terminal at all (cloud-init, CI, automation): the questions below would
+# read their answers from stdin, which under `curl ... | bash` is the rest of
+# this script. Install with the defaults instead, as --quick does, and say so.
+if [[ "$QUICK_MODE" != "yes" ]] && [[ ! -t 0 ]]; then
+    QUICK_MODE="yes"
+    echo "  No terminal attached: installing with the defaults (as --quick)."
+    echo "  Pass --admin-email, --admin-pass, --hostname to choose them."
+fi
 
 # ── Pre-checks ──────────────────────────────────────
 
