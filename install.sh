@@ -716,7 +716,7 @@ step "Base dependencies"
 start_spinner "Installing curl, git, ufw, fail2ban, build tools..."
 BASE_PKGS="curl wget gnupg2 software-properties-common \
     ca-certificates lsb-release apt-transport-https \
-    unzip git jq htop net-tools ufw fail2ban cron \
+    zip unzip git jq htop net-tools ufw fail2ban cron \
     apparmor apparmor-utils python3 python3-pip \
     python3-systemd acl sudo build-essential"
 run apt-get install -y -qq $BASE_PKGS || true
