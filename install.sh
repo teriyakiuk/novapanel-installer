@@ -829,12 +829,31 @@ esac
 CADDY_BUILD_URL="https://caddyserver.com/api/download?os=linux&arch=${CADDY_DL_ARCH}&p=github.com%2Fcorazawaf%2Fcoraza-caddy%2Fv2&p=github.com%2Fcaddy-dns%2Fpowerdns"
 CADDY_GOT=""
 
-# First try: Caddy's hosted build service. Capped at 90s so a slow
+# NovaPanel's own Caddy build (amd64): stock Caddy plus the WAF, PowerDNS and
+# the link-safe file system that stops a hosting customer's symlink from making
+# Caddy serve another site's TLS key or files. The panel installs the same build
+# at its first start if this step fails; pinned by checksum, anything else is
+# refused. Keep in step with SafeCaddy in the panel (internal/services/caddy).
+NP_CADDY_BUILD="2.11.9-np1"
+NP_CADDY_SHA256="e504d03881600045f114418568cd49392591ac990eaa4a6c5e4c41224a24778f"
+if [ "$CADDY_DL_ARCH" = "amd64" ] && \
+   curl -fsSL --max-time 180 --connect-timeout 10 "${LICENSE_SERVER}/api/v1/download/caddy/${NP_CADDY_BUILD}/amd64" -o /tmp/caddy-np 2>>"$INSTALL_LOG"; then
+    if [ "$(sha256sum /tmp/caddy-np | awk '{print $1}')" = "$NP_CADDY_SHA256" ]; then
+        chmod +x /tmp/caddy-np
+        CADDY_GOT="/tmp/caddy-np"
+        echo "INFO: using the NovaPanel Caddy build ${NP_CADDY_BUILD} (WAF + link-safe file serving)." >> "$INSTALL_LOG"
+    else
+        echo "WARN: NovaPanel Caddy build did not match its checksum; not used." >> "$INSTALL_LOG"
+        rm -f /tmp/caddy-np
+    fi
+fi
+
+# Next: Caddy's hosted build service. Capped at 90s so a slow
 # on-demand build on caddyserver.com doesn't hang the installer —
 # the xcaddy local fallback is reliable, so bail fast and let it
 # take over if the API is dragging. Skipped entirely if --skip-waf
 # was passed, in which case stock Caddy is used.
-if [ "${SKIP_WAF:-no}" != "yes" ] && curl -fsSL --max-time 90 --connect-timeout 10 "$CADDY_BUILD_URL" -o /tmp/caddy-waf 2>>"$INSTALL_LOG"; then
+if [ -z "$CADDY_GOT" ] && [ "${SKIP_WAF:-no}" != "yes" ] && curl -fsSL --max-time 90 --connect-timeout 10 "$CADDY_BUILD_URL" -o /tmp/caddy-waf 2>>"$INSTALL_LOG"; then
     chmod +x /tmp/caddy-waf
     # coraza-caddy registers its module as http.handlers.waf (not "coraza_waf"),
     # so grep for either form plus the plain word "coraza" to be robust.
