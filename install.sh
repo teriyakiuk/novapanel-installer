@@ -2100,6 +2100,26 @@ TasksMax=2048
 WantedBy=multi-user.target
 SVCEOF
 chown novapanel:novapanel "${NOVA_LICENSE_DIR}/license.json" 2>/dev/null || true
+# systemd before v253 (Ubuntu 22.04, Debian 11/12) turns the seccomp-based
+# options above into NoNewPrivileges for a User= service, and sudo then refuses
+# to run: the panel could change nothing on the server. Ask systemd itself; only
+# where it forces the flag, turn those four options off (same drop-in as
+# `novapanel repair` writes).
+if systemd-run --wait --pipe -q -p User=nobody -p NoNewPrivileges=false \
+     -p ProtectKernelModules=yes -p ProtectKernelTunables=yes -p LockPersonality=yes -p RestrictRealtime=yes \
+     grep -q '^NoNewPrivs:[[:space:]]*1' /proc/self/status >> "$INSTALL_LOG" 2>&1; then
+    mkdir -p /etc/systemd/system/novapanel.service.d
+    cat > /etc/systemd/system/novapanel.service.d/10-allow-sudo.conf <<'NNPEOF'
+# Written by NovaPanel (novapanel repair / installer). This systemd version
+# turns these options into NoNewPrivileges, which stops the panel's sudo.
+[Service]
+ProtectKernelModules=no
+ProtectKernelTunables=no
+LockPersonality=no
+RestrictRealtime=no
+NNPEOF
+    echo "── systemd forces NoNewPrivileges here: wrote novapanel.service.d/10-allow-sudo.conf" >> "$INSTALL_LOG"
+fi
 
 # Permissions
 chown -R ${NOVA_USER}:${NOVA_USER} ${NOVA_DIR}
