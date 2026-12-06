@@ -1534,19 +1534,22 @@ if [[ ! -d /opt/novapanel/web/roundcube ]]; then
         # The web installer is only for manual setup and should not be reachable.
         rm -rf /opt/novapanel/web/roundcube/installer
 
-        # Create Roundcube database
+        # Create Roundcube database. Webmail gets a password of its OWN: it used
+        # to reuse the panel's database password, in a config file every
+        # hosting customer could read.
+        RC_DB_PASS=$(openssl rand -hex 24)
         run sudo -u postgres psql -tAc "SELECT 1 FROM pg_roles WHERE rolname='roundcube'" | grep -q 1 || \
-            run sudo -u postgres psql -c "CREATE USER roundcube WITH PASSWORD '${DB_PASS}';"
-        run sudo -u postgres psql -c "ALTER USER roundcube WITH PASSWORD '${DB_PASS}';"
+            run sudo -u postgres psql -c "CREATE USER roundcube WITH PASSWORD '${RC_DB_PASS}';"
+        run sudo -u postgres psql -c "ALTER USER roundcube WITH PASSWORD '${RC_DB_PASS}';"
         run sudo -u postgres psql -tAc "SELECT 1 FROM pg_database WHERE datname='roundcube'" | grep -q 1 || \
             run sudo -u postgres psql -c "CREATE DATABASE roundcube OWNER roundcube;"
-        PGPASSWORD="${DB_PASS}" psql -U roundcube -h localhost -d roundcube < /opt/novapanel/web/roundcube/SQL/postgres.initial.sql >> "$INSTALL_LOG" 2>&1 || true
+        PGPASSWORD="${RC_DB_PASS}" psql -U roundcube -h localhost -d roundcube < /opt/novapanel/web/roundcube/SQL/postgres.initial.sql >> "$INSTALL_LOG" 2>&1 || true
 
         # Roundcube config
         RC_DES_KEY=$(openssl rand -hex 12)
         cat > /opt/novapanel/web/roundcube/config/config.inc.php << RCEOF
 <?php
-\$config['db_dsnw'] = 'pgsql://roundcube:${DB_PASS}@localhost/roundcube';
+\$config['db_dsnw'] = 'pgsql://roundcube:${RC_DB_PASS}@localhost/roundcube';
 \$config['imap_host'] = 'localhost:143';
 \$config['smtp_host'] = 'localhost:25';
 \$config['smtp_user'] = '';
@@ -1858,7 +1861,7 @@ if [[ "$SETUP_SSL" == "yes" && -n "$SSL_DOMAIN" ]]; then
     cat > /etc/caddy/Caddyfile << CADDYEOF
 {
     order coraza_waf first
-    admin localhost:2019
+    admin unix//var/lib/caddy/admin.sock|0600
     email ${ADMIN_EMAIL}
     grace_period 5s
 }
@@ -1941,7 +1944,7 @@ else
     cat > /etc/caddy/Caddyfile << 'CADDYEOF'
 {
     order coraza_waf first
-    admin localhost:2019
+    admin unix//var/lib/caddy/admin.sock|0600
     grace_period 5s
 }
 
@@ -2084,6 +2087,15 @@ chown -R ${NOVA_USER}:${NOVA_USER} ${NOVA_DIR}
 chown -R ${NOVA_USER}:${NOVA_USER} ${NOVA_LOG}
 chown -R ${NOVA_USER}:${NOVA_USER} ${NOVA_DATA}
 chown -R ${NOVA_USER}:${NOVA_USER} /srv/sites
+# Backups hold every customer's files and database dumps: root and the panel
+# only (they used to be readable by every hosting customer).
+chmod 750 ${NOVA_DATA}/backups
+# Webmail's config holds its database password: its PHP pool (www-data) and
+# the panel only. After the chown -R above, which would otherwise undo it.
+if [[ -f /opt/novapanel/web/roundcube/config/config.inc.php ]]; then
+    chown www-data:${NOVA_USER} /opt/novapanel/web/roundcube/config/config.inc.php
+    chmod 640 /opt/novapanel/web/roundcube/config/config.inc.php
+fi
 chown ${NOVA_USER}:${NOVA_USER} /etc/caddy/sites
 # The panel rewrites the base Caddyfile in place when provisioning panel HTTPS
 # (admin "Enable HTTPS for the panel") and when un-jamming duplicate site blocks,
