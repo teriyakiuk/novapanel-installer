@@ -285,7 +285,15 @@ detect_platform() {
 # anything we can't support, instead of crashing mid-install.
 require_supported_os() {
     case "$OS_ID" in
-        ubuntu|debian) ;;
+        ubuntu) ;;
+        debian)
+            # Debian 11 and older are end-of-life: their PHP, PostgreSQL and
+            # security packages were taken off the mirrors, so the install would
+            # fail halfway. Testing/sid have no VERSION_ID and pass.
+            if [[ "${OS_VER%%.*}" =~ ^[0-9]+$ ]] && (( ${OS_VER%%.*} < 12 )); then
+                err "${OS_PRETTY} is end-of-life and its PHP and PostgreSQL packages are no longer available. NovaPanel requires Debian 12/13 or Ubuntu 22.04/24.04/26.04."
+            fi
+            ;;
         *)
             if [[ " ${OS_LIKE} " == *ubuntu* ]]; then
                 warn "Detected ${OS_PRETTY} — treating as Ubuntu-compatible (apt derivative)."
@@ -295,7 +303,7 @@ require_supported_os() {
                 warn "Detected ${OS_PRETTY} — treating as Debian-compatible (apt derivative)."
                 OS_ID="debian"
             else
-                err "Unsupported OS: ${OS_PRETTY:-unknown}. NovaPanel requires Ubuntu 22.04/24.04 or Debian 11/12 (or an apt-based derivative)."
+                err "Unsupported OS: ${OS_PRETTY:-unknown}. NovaPanel requires Ubuntu 22.04/24.04/26.04 or Debian 12/13 (or an apt-based derivative)."
             fi
             ;;
     esac
