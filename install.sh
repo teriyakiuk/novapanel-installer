@@ -410,7 +410,7 @@ while [[ $# -gt 0 ]]; do
         --help|-h)
             echo "NovaPanel Installer v${NOVA_VERSION}"
             echo ""
-            echo "Usage: bash bootstrap.sh [OPTIONS]"
+            echo "Usage: curl -fsSL https://license.novapanel.dev/install.sh | sudo bash -s -- [OPTIONS]"
             echo ""
             echo "Options:"
             echo "  --quick               Non-interactive install with defaults"
@@ -419,6 +419,7 @@ while [[ $# -gt 0 ]]; do
             echo "  --admin-pass PASS     Admin password"
             echo "  --hostname HOST       Server hostname / FQDN"
             echo "  --ssl-domain DOMAIN   Enable Let's Encrypt SSL for domain"
+            echo "  --key KEY             Pro licence key (empty: free Community licence)"
             echo "  --no-php              Skip PHP 8.3 installation"
             echo "  --no-nodejs           Skip Node.js + pm2 installation"
             echo "  --no-python           Skip Python + Gunicorn installation"
@@ -427,6 +428,8 @@ while [[ $# -gt 0 ]]; do
             echo "  --no-ftp              Skip vsftpd installation"
             echo "  --no-clamav           Skip ClamAV installation"
             echo "  -h, --help            Show this help"
+            echo ""
+            echo "Build the command with options: https://novapanel.dev/install"
             exit 0
             ;;
         *) shift ;;
@@ -656,19 +659,32 @@ else
     [[ -z "$HOSTNAME_SET" ]] && HOSTNAME_SET=$(hostname -f 2>/dev/null || hostname)
 fi
 
+# The hostname answer (or --hostname) names the server itself, not only its
+# mail. Only a full domain name that differs from the current one is applied;
+# cloud images would put the provider's name back on reboot without
+# preserve_hostname.
+if [[ "${HOSTNAME_SET,,}" =~ ^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,63}$ ]] && \
+   [[ "${HOSTNAME_SET,,}" != "$(hostname -f 2>/dev/null || hostname)" ]]; then
+    HOSTNAME_SET="${HOSTNAME_SET,,}"
+    hostnamectl set-hostname "$HOSTNAME_SET" >> "$INSTALL_LOG" 2>&1 || hostname "$HOSTNAME_SET"
+    sed -i '/^127\.0\.1\.1[[:space:]]/d' /etc/hosts
+    echo "127.0.1.1 ${HOSTNAME_SET} ${HOSTNAME_SET%%.*}" >> /etc/hosts
+    [[ -d /etc/cloud/cloud.cfg.d ]] && echo "preserve_hostname: true" > /etc/cloud/cloud.cfg.d/99-novapanel-hostname.cfg
+fi
+
 echo ""
 SECONDS=0
 TOTAL_STEPS=0
 CURRENT_STEP=0
 
-# Count total steps (system update, deps, go, pg, redis, caddy, mariadb, phpmyadmin, roundcube, setup, build, db, config, security, start = 15 base)
-TOTAL_STEPS=15
+# Count total steps (system update, deps, go, pg, redis, caddy, mariadb, phpmyadmin, setup, build, db, config, security, start = 14 base)
+TOTAL_STEPS=14
 [[ "$INSTALL_NODEJS" == "yes" ]] && TOTAL_STEPS=$((TOTAL_STEPS + 1))
 [[ "$INSTALL_PHP" == "yes" ]] && TOTAL_STEPS=$((TOTAL_STEPS + 1))
 [[ "$INSTALL_PYTHON" == "yes" ]] && TOTAL_STEPS=$((TOTAL_STEPS + 1))
 [[ "$INSTALL_DNS" == "yes" ]] && TOTAL_STEPS=$((TOTAL_STEPS + 1))
 [[ "$INSTALL_CLAMAV" == "yes" ]] && TOTAL_STEPS=$((TOTAL_STEPS + 1))
-[[ "$INSTALL_MAIL" == "yes" ]] && TOTAL_STEPS=$((TOTAL_STEPS + 1))
+[[ "$INSTALL_MAIL" == "yes" ]] && TOTAL_STEPS=$((TOTAL_STEPS + 2))  # mail + Roundcube
 [[ "$INSTALL_FTP" == "yes" ]] && TOTAL_STEPS=$((TOTAL_STEPS + 1))
 
 echo -e "  ${DIM}Full log: ${INSTALL_LOG}${NC}"
@@ -1458,7 +1474,8 @@ DMARCEOF
     # installed here but NOT wired, so enabling either from the panel is instant
     # and never runs apt on a live server. Greylisting stays off by default: it
     # delays a sender's first message on purpose.
-    run apt-get install -y -qq clamav-milter postgrey || true
+    # The milter pulls in ClamAV, so it is left out with --no-clamav.
+    run apt-get install -y -qq $([[ "$INSTALL_CLAMAV" == "yes" ]] && echo clamav-milter) postgrey || true
     systemctl disable --now clamav-milter >/dev/null 2>&1 || true
     systemctl disable --now postgrey >/dev/null 2>&1 || true
     stop_spinner "SpamAssassin installed"
@@ -1541,7 +1558,9 @@ fi
 stop_spinner "phpMyAdmin installed"
 
 # ── Roundcube ──────────────────────────────────────
-
+# Webmail only with a mail server. Its Caddy blocks, ports and summary line
+# follow /opt/novapanel/web/roundcube, as the panel's own Caddyfile code does.
+if [[ "$INSTALL_MAIL" == "yes" ]]; then
 step "Roundcube Webmail"
 start_spinner "Installing Roundcube..."
 if [[ ! -d /opt/novapanel/web/roundcube ]]; then
@@ -1591,6 +1610,7 @@ RCEOF
     fi
 fi
 stop_spinner "Roundcube Webmail installed"
+fi
 
 # ── System User & Directories ──────────────────────
 
@@ -1883,13 +1903,21 @@ chmod 600 ${NOVA_DIR}/config/.env
 chown ${NOVA_USER}:${NOVA_USER} ${NOVA_DIR}/config/.env
 ln -sf ${NOVA_DIR}/config/.env ${NOVA_DIR}/.env
 
+# Let's Encrypt refuses a placeholder contact (the default admin@novapanel.local,
+# example.com, ...) and then issues no certificate at all, leaving 2083/2087
+# dead. Without an email Caddy registers the account anonymously.
+CADDY_EMAIL_LINE="    email ${ADMIN_EMAIL}"
+case "${ADMIN_EMAIL,,}" in
+    *@example.com|*@example.net|*@example.org|*.local|*.localhost|*.test|*.invalid|*.example|*@localhost|"") CADDY_EMAIL_LINE="" ;;
+esac
+
 # Caddy main config
 if [[ "$SETUP_SSL" == "yes" && -n "$SSL_DOMAIN" ]]; then
     cat > /etc/caddy/Caddyfile << CADDYEOF
 {
     order coraza_waf first
     admin unix//var/lib/caddy/admin.sock|0600
-    email ${ADMIN_EMAIL}
+${CADDY_EMAIL_LINE}
     grace_period 5s
 }
 
@@ -2054,6 +2082,8 @@ if [ -z "$CADDY_GOT" ]; then
 fi
 
 rm -f /etc/caddy/sites/phpmyadmin.caddy /etc/caddy/sites/roundcube.caddy 2>/dev/null || true
+# No webmail installed (--no-mail): drop its 2095/2096 blocks.
+[[ -d /opt/novapanel/web/roundcube ]] || sed -i '/:209[56] {$/,/^}$/d' /etc/caddy/Caddyfile
 
 # Service ports (cPanel-convention pairs, all Cloudflare-proxied):
 #   panels 2083/2087 HTTPS + 2082/2086 HTTP; phpMyAdmin 8443/8080; webmail 2096/2095
@@ -2063,8 +2093,10 @@ ufw allow 2082/tcp >> "$INSTALL_LOG" 2>&1 || true
 ufw allow 2086/tcp >> "$INSTALL_LOG" 2>&1 || true
 ufw allow 8443/tcp >> "$INSTALL_LOG" 2>&1 || true
 ufw allow 8080/tcp >> "$INSTALL_LOG" 2>&1 || true
-ufw allow 2096/tcp >> "$INSTALL_LOG" 2>&1 || true
-ufw allow 2095/tcp >> "$INSTALL_LOG" 2>&1 || true
+if [[ -d /opt/novapanel/web/roundcube ]]; then
+    ufw allow 2096/tcp >> "$INSTALL_LOG" 2>&1 || true
+    ufw allow 2095/tcp >> "$INSTALL_LOG" 2>&1 || true
+fi
 
 # Systemd service — written inline since CDN-edition has no source tree
 cat > /etc/systemd/system/novapanel.service <<'SVCEOF'
@@ -2430,13 +2462,13 @@ if [[ "$SETUP_SSL" == "yes" && -n "$SSL_DOMAIN" ]]; then
 boxline "  Customer Panel   ${BOLD}https://${SSL_DOMAIN}:2083${NC}"
 boxline "  Admin Panel      ${BOLD}https://${SSL_DOMAIN}:2087${NC}"
 boxline "  phpMyAdmin       ${BOLD}https://${SSL_DOMAIN}:8443${NC}"
-boxline "  Roundcube Mail   ${BOLD}https://${SSL_DOMAIN}:2096${NC}"
+[[ -d /opt/novapanel/web/roundcube ]] && boxline "  Roundcube Mail   ${BOLD}https://${SSL_DOMAIN}:2096${NC}"
 CERT_NOTE="  ${DIM}Cert issues once DNS points here. By IP: http://${SERVER_IP}:2086${NC}"
 else
 boxline "  Customer Panel   ${BOLD}http://${SERVER_IP}:2082${NC}"
 boxline "  Admin Panel      ${BOLD}http://${SERVER_IP}:2086${NC}"
 boxline "  phpMyAdmin       ${BOLD}http://${SERVER_IP}:8080${NC}"
-boxline "  Roundcube Mail   ${BOLD}http://${SERVER_IP}:2095${NC}"
+[[ -d /opt/novapanel/web/roundcube ]] && boxline "  Roundcube Mail   ${BOLD}http://${SERVER_IP}:2095${NC}"
 CERT_NOTE="  ${DIM}Add a domain in Settings > General to enable HTTPS${NC}"
 fi
 boxline ""
