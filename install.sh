@@ -2196,6 +2196,7 @@ start_spinner "Configuring firewall, Fail2Ban, kernel..."
 ufw allow 22/tcp    >> "$INSTALL_LOG" 2>&1 || true
 ufw allow 80/tcp    >> "$INSTALL_LOG" 2>&1 || true
 ufw allow 443/tcp   >> "$INSTALL_LOG" 2>&1 || true
+ufw allow 443/udp   >> "$INSTALL_LOG" 2>&1 || true   # HTTP/3
 ufw allow 2083/tcp  >> "$INSTALL_LOG" 2>&1 || true
 ufw allow 2087/tcp  >> "$INSTALL_LOG" 2>&1 || true
 [[ "$INSTALL_MAIL" == "yes" ]] && {
